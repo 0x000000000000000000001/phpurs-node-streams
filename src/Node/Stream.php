@@ -2,34 +2,67 @@
 
 $exports = [];
 
-// Mock duplex stream: enough state for the public test suite, mirroring the
-// reference Go backend. Data is never pushed; the tests only assert on values
-// delivered through the callbacks they control.
-class PhpursMockStream {
+// Event-only stream placeholder used by the constructors below. It tracks
+// close/error state but does not buffer, transform, or deliver chunks. Existing
+// stream objects are handled through their methods or callable properties.
+class PhpursMockStream
+{
     public $streamClosed = false;
     public $streamErr = null;
     public $streamDestroyed = false;
     public $handlers = [];
 
-    public function on($event, $cb) { $this->handlers[$event][] = $cb; return $this; }
-    public function emit($event, ...$args) {
-        foreach (($this->handlers[$event] ?? []) as $cb) { $cb(...$args); }
+    public function on($event, $callback)
+    {
+        $this->handlers[$event][] = $callback;
+        return $this;
+    }
+    public function emit($event, ...$args)
+    {
+        foreach ($this->handlers[$event] ?? [] as $callback) {
+            $callback(...$args);
+        }
         return true;
     }
-    public function pipe($w) { return $w; }
-    public function write($chunk, $enc = null) { return true; }
-    public function end() { $this->streamClosed = true; $this->emit('finish'); }
-    public function destroy($err = null) { $this->streamDestroyed = true; if ($err !== null) { $this->streamErr = $err; } }
+    public function pipe($stream)
+    {
+        return $stream;
+    }
+    public function write($chunk, $encoding = null)
+    {
+        return true;
+    }
+    public function end()
+    {
+        $this->streamClosed = true;
+        $this->emit('finish');
+    }
+    public function destroy($err = null)
+    {
+        $this->streamDestroyed = true;
+        if ($err !== null) {
+            $this->streamErr = $err;
+        }
+    }
 }
 
-$exports['writeStringImpl'] = function($stream, $str, $enc) {
-    if ($stream instanceof PhpursMockStream) { return true; }
-    if (method_exists($stream, 'write')) { $stream->write($str); return true; }
-    if (isset($stream->write) && is_callable($stream->write)) { $f = $stream->write; $f($str); return true; }
+$exports['writeStringImpl'] = function ($stream, $string, $encoding) {
+    if ($stream instanceof PhpursMockStream) {
+        return true;
+    }
+    if (method_exists($stream, 'write')) {
+        $stream->write($string);
+        return true;
+    }
+    if (isset($stream->write) && is_callable($stream->write)) {
+        $method = $stream->write;
+        $method($string);
+        return true;
+    }
     return true;
 };
 
-$exports['endImpl'] = function($stream) {
+$exports['endImpl'] = function ($stream) {
     if ($stream instanceof PhpursMockStream) {
         $stream->streamClosed = true;
         $stream->emit('finish');
@@ -38,136 +71,266 @@ $exports['endImpl'] = function($stream) {
     if (method_exists($stream, 'end')) {
         $stream->end();
     } elseif (isset($stream->end)) {
-        $f = $stream->end;
-        $f();
+        $method = $stream->end;
+        $method();
     }
 };
 
-$exports['endCbImpl'] = function($stream, $cb) {
+$exports['endCbImpl'] = function ($stream, $callback) {
     if ($stream instanceof PhpursMockStream) {
         $stream->streamClosed = true;
         $stream->emit('finish');
-        $cb($stream->streamErr);
+        $callback($stream->streamErr);
         return;
     }
     if (method_exists($stream, 'end')) {
         $stream->end();
     } elseif (isset($stream->end)) {
-        $f = $stream->end;
-        $f();
+        $method = $stream->end;
+        $method();
     }
-    $cb(null);
+    $callback(null);
 };
 
-$exports['setEncodingImpl'] = function($s, $enc) {};
+$exports['setEncodingImpl'] = function ($stream, $encoding) {};
 
-$exports['readChunkImpl'] = function($useBuffer, $useString, $chunk) { if (is_string($chunk)) return $useString($chunk); return $useBuffer($chunk); };
+$exports['readChunkImpl'] = function ($useBuffer, $useString, $chunk) {
+    if (is_string($chunk)) {
+        return $useString($chunk);
+    }
+    return $useBuffer($chunk);
+};
 
-$exports['readableImpl'] = function($r) { return true; };
-
-$exports['readableEndedImpl'] = function($r) { return false; };
-
-$exports['readableFlowingImpl'] = function($r) { return false; };
-
-$exports['readableHighWaterMarkImpl'] = function($r) { return 0; };
-
-$exports['readableLengthImpl'] = function($r) { return 0; };
-
-$exports['resumeImpl'] = function($r) { if (method_exists($r, 'resume')) $r->resume(); };
-
-$exports['pauseImpl'] = function($r) { if (method_exists($r, 'pause')) $r->pause(); };
-
-$exports['isPausedImpl'] = function($r) { return method_exists($r, 'isPaused') ? $r->isPaused() : false; };
-
-$exports['pipeImpl'] = function($r, $w) { if (method_exists($r, 'pipe')) return $r->pipe($w); return $w; };
-
-$exports['pipeCbImpl'] = function($r, $w, $opts) { if (method_exists($r, 'pipe')) { $r->pipe($w); } };
-
-$exports['unpipeAllImpl'] = function($r) { if (method_exists($r, 'unpipe')) $r->unpipe(); };
-
-$exports['unpipeImpl'] = function($r, $w) { if (method_exists($r, 'unpipe')) $r->unpipe($w); };
-
-$exports['readImpl'] = function($r) { return method_exists($r, 'read') ? $r->read() : null; };
-
-$exports['readSizeImpl'] = function($r, $size) { return method_exists($r, 'read') ? $r->read($size) : null; };
-
-$exports['writeImpl'] = function($w, $buf) {
-    if ($w instanceof PhpursMockStream) { return true; }
-    if (method_exists($w, "write")) $w->write($buf);
-    elseif (isset($w->write)) { $f = $w->write; $f($buf); }
+$exports['readableImpl'] = function ($stream) {
     return true;
 };
 
-$exports['writeCbImpl'] = function($w, $buf, $cb) {
-    if ($w instanceof PhpursMockStream) {
-        if ($w->streamErr !== null) { $cb($w->streamErr); return; }
-        if ($w->streamClosed) { $cb(new \Exception("write after end")); return; }
-        $cb(null);
+$exports['readableEndedImpl'] = function ($stream) {
+    return false;
+};
+
+$exports['readableFlowingImpl'] = function ($stream) {
+    return false;
+};
+
+$exports['readableHighWaterMarkImpl'] = function ($stream) {
+    return 0;
+};
+
+$exports['readableLengthImpl'] = function ($stream) {
+    return 0;
+};
+
+$exports['resumeImpl'] = function ($stream) {
+    if (method_exists($stream, 'resume')) {
+        $stream->resume();
+    }
+};
+
+$exports['pauseImpl'] = function ($stream) {
+    if (method_exists($stream, 'pause')) {
+        $stream->pause();
+    }
+};
+
+$exports['isPausedImpl'] = function ($stream) {
+    return method_exists($stream, 'isPaused') ? $stream->isPaused() : false;
+};
+
+$exports['pipeImpl'] = function ($source, $destination) {
+    if (method_exists($source, 'pipe')) {
+        return $source->pipe($destination);
+    }
+    return $destination;
+};
+
+$exports['pipeCbImpl'] = function ($source, $destination, $options) {
+    if (method_exists($source, 'pipe')) {
+        $source->pipe($destination);
+    }
+};
+
+$exports['unpipeAllImpl'] = function ($stream) {
+    if (method_exists($stream, 'unpipe')) {
+        $stream->unpipe();
+    }
+};
+
+$exports['unpipeImpl'] = function ($source, $destination) {
+    if (method_exists($source, 'unpipe')) {
+        $source->unpipe($destination);
+    }
+};
+
+$exports['readImpl'] = function ($stream) {
+    return method_exists($stream, 'read') ? $stream->read() : null;
+};
+
+$exports['readSizeImpl'] = function ($stream, $size) {
+    return method_exists($stream, 'read') ? $stream->read($size) : null;
+};
+
+$exports['writeImpl'] = function ($stream, $buffer) {
+    if ($stream instanceof PhpursMockStream) {
+        return true;
+    }
+    if (method_exists($stream, 'write')) {
+        $stream->write($buffer);
+    } elseif (isset($stream->write)) {
+        $method = $stream->write;
+        $method($buffer);
+    }
+    return true;
+};
+
+$writeWithCallback = function ($stream, $buffer, $callback) {
+    if ($stream instanceof PhpursMockStream) {
+        if ($stream->streamErr !== null) {
+            $callback($stream->streamErr);
+            return;
+        }
+        if ($stream->streamClosed) {
+            $callback(new \Exception('write after end'));
+            return;
+        }
+        $callback(null);
         return;
     }
-    if (method_exists($w, "write")) $w->write($buf);
-    elseif (isset($w->write)) { $f = $w->write; $f($buf); }
-    $cb(null);
+    if (method_exists($stream, 'write')) {
+        $stream->write($buffer);
+    } elseif (isset($stream->write)) {
+        $method = $stream->write;
+        $method($buffer);
+    }
+    $callback(null);
 };
 
-$exports['writeStringCbImpl'] = function($w, $str, $enc, $cb) {
-    if ($w instanceof PhpursMockStream) {
-        if ($w->streamErr !== null) { $cb($w->streamErr); return; }
-        if ($w->streamClosed) { $cb(new \Exception("write after end")); return; }
-        $cb(null);
+$exports['writeCbImpl'] = $writeWithCallback;
+
+$exports['writeStringCbImpl'] = function ($stream, $string, $encoding, $callback) use (
+    $writeWithCallback,
+) {
+    $writeWithCallback($stream, $string, $callback);
+};
+
+$exports['corkImpl'] = function ($stream) {
+    if (method_exists($stream, 'cork')) {
+        $stream->cork();
+    }
+};
+
+$exports['uncorkImpl'] = function ($stream) {
+    if (method_exists($stream, 'uncork')) {
+        $stream->uncork();
+    }
+};
+
+$exports['setDefaultEncodingImpl'] = function ($stream, $encoding) {
+    if (method_exists($stream, 'setDefaultEncoding')) {
+        $stream->setDefaultEncoding($encoding);
+    }
+};
+
+$exports['writeableImpl'] = function ($stream) {
+    return true;
+};
+
+$exports['writeableEndedImpl'] = function ($stream) {
+    if ($stream instanceof PhpursMockStream) {
+        return $stream->streamClosed;
+    }
+    return false;
+};
+
+$exports['writeableCorkedImpl'] = function ($stream) {
+    return false;
+};
+
+$exports['erroredImpl'] = function ($stream) {
+    if ($stream instanceof PhpursMockStream && $stream->streamErr !== null) {
+        return $stream->streamErr;
+    }
+    return null;
+};
+
+$exports['writeableFinishedImpl'] = function ($stream) {
+    if ($stream instanceof PhpursMockStream) {
+        return $stream->streamClosed;
+    }
+    return false;
+};
+
+$exports['writeableHighWaterMarkImpl'] = function ($stream) {
+    return 0;
+};
+
+$exports['writeableLengthImpl'] = function ($stream) {
+    return 0;
+};
+
+$exports['writeableNeedDrainImpl'] = function ($stream) {
+    return false;
+};
+
+$exports['destroyImpl'] = function ($stream) {
+    if ($stream instanceof PhpursMockStream) {
+        $stream->streamDestroyed = true;
         return;
     }
-    if (method_exists($w, "write")) $w->write($str);
-    elseif (isset($w->write)) { $f = $w->write; $f($str); }
-    $cb(null);
+    if (method_exists($stream, 'destroy')) {
+        $stream->destroy();
+    } elseif (isset($stream->destroy)) {
+        $method = $stream->destroy;
+        $method();
+    }
 };
 
-$exports['corkImpl'] = function($w) { if (method_exists($w, 'cork')) $w->cork(); };
-
-$exports['uncorkImpl'] = function($w) { if (method_exists($w, 'uncork')) $w->uncork(); };
-
-$exports['setDefaultEncodingImpl'] = function($w, $enc) { if (method_exists($w, 'setDefaultEncoding')) $w->setDefaultEncoding($enc); };
-
-$exports['writeableImpl'] = function($w) { return true; };
-
-$exports['writeableEndedImpl'] = function($w) { if ($w instanceof PhpursMockStream) return $w->streamClosed; return false; };
-
-$exports['writeableCorkedImpl'] = function($w) { return false; };
-
-$exports['erroredImpl'] = function($w) { if ($w instanceof PhpursMockStream && $w->streamErr !== null) return $w->streamErr; return null; };
-
-$exports['writeableFinishedImpl'] = function($w) { if ($w instanceof PhpursMockStream) return $w->streamClosed; return false; };
-
-$exports['writeableHighWaterMarkImpl'] = function($w) { return 0; };
-
-$exports['writeableLengthImpl'] = function($w) { return 0; };
-
-$exports['writeableNeedDrainImpl'] = function($w) { return false; };
-
-$exports['destroyImpl'] = function($w) {
-    if ($w instanceof PhpursMockStream) { $w->streamDestroyed = true; return; }
-    if (method_exists($w, "destroy")) $w->destroy();
-    elseif (isset($w->destroy)) { $f = $w->destroy; $f(); }
+$exports['destroyErrorImpl'] = function ($stream, $error) {
+    if ($stream instanceof PhpursMockStream) {
+        $stream->streamDestroyed = true;
+        $stream->streamErr = $error;
+        return;
+    }
+    if (method_exists($stream, 'destroy')) {
+        $stream->destroy($error);
+    } elseif (isset($stream->destroy)) {
+        $method = $stream->destroy;
+        $method($error);
+    }
 };
 
-$exports['destroyErrorImpl'] = function($w, $e) {
-    if ($w instanceof PhpursMockStream) { $w->streamDestroyed = true; $w->streamErr = $e; return; }
-    if (method_exists($w, "destroy")) $w->destroy($e);
-    elseif (isset($w->destroy)) { $f = $w->destroy; $f($e); }
+$exports['closedImpl'] = function ($stream) {
+    if ($stream instanceof PhpursMockStream) {
+        return $stream->streamClosed;
+    }
+    return false;
 };
 
-$exports['closedImpl'] = function($w) { if ($w instanceof PhpursMockStream) return $w->streamClosed; return false; };
+$exports['destroyedImpl'] = function ($stream) {
+    if ($stream instanceof PhpursMockStream) {
+        return $stream->streamDestroyed;
+    }
+    return false;
+};
 
-$exports['destroyedImpl'] = function($w) { if ($w instanceof PhpursMockStream) return $w->streamDestroyed; return false; };
+$exports['allowHalfOpenImpl'] = function ($stream) {
+    return false;
+};
 
-$exports['allowHalfOpenImpl'] = function($d) { return false; };
+$exports['pipelineImpl'] = function ($source, $transforms, $destination, $callback) {
+    $callback(null);
+};
 
-$exports['pipelineImpl'] = function($src, $transforms, $dst, $cb) { $cb(null); };
+$exports['readableFromStrImpl'] = function ($string, $encoding) {
+    return new PhpursMockStream();
+};
 
-$exports['readableFromStrImpl'] = function($str, $encoding) { return new PhpursMockStream(); };
+$exports['readableFromBufImpl'] = function ($buffer) {
+    return new PhpursMockStream();
+};
 
-$exports['readableFromBufImpl'] = function($buf) { return new PhpursMockStream(); };
-
-$exports['newPassThrough'] = function() { return new PhpursMockStream(); };
+$exports['newPassThrough'] = function () {
+    return new PhpursMockStream();
+};
 
 return $exports;
