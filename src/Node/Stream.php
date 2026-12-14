@@ -1,6 +1,7 @@
 <?php
+declare(strict_types=1);
 
-$exports = [];
+namespace Node\Stream;
 
 // Event-only stream placeholder used by the constructors below. It tracks
 // close/error state but does not buffer, transform, or deliver chunks. Existing
@@ -8,37 +9,44 @@ $exports = [];
 if (!\class_exists(MockStream::class, false)) {
     class MockStream
     {
-        public $streamClosed = false;
-        public $streamErr = null;
-        public $streamDestroyed = false;
-        public $handlers = [];
+        public bool $streamClosed = false;
+        public mixed $streamErr = null;
+        public bool $streamDestroyed = false;
 
-        public function on($event, $callback)
+        /** @var array<string, list<callable>> */
+        public array $handlers = [];
+
+        public function on(string $event, callable $callback): self
         {
             $this->handlers[$event][] = $callback;
             return $this;
         }
-        public function emit($event, ...$args)
+
+        public function emit(string $event, mixed ...$args): bool
         {
             foreach ($this->handlers[$event] ?? [] as $callback) {
                 $callback(...$args);
             }
             return true;
         }
-        public function pipe($stream)
+
+        public function pipe(mixed $stream): mixed
         {
             return $stream;
         }
-        public function write($chunk, $encoding = null)
+
+        public function write(mixed $chunk, ?string $encoding = null): bool
         {
             return true;
         }
-        public function end()
+
+        public function end(): void
         {
             $this->streamClosed = true;
             $this->emit('finish');
         }
-        public function destroy($err = null)
+
+        public function destroy(mixed $err = null): void
         {
             $this->streamDestroyed = true;
             if ($err !== null) {
@@ -48,291 +56,330 @@ if (!\class_exists(MockStream::class, false)) {
     }
 }
 
-$exports['writeStringImpl'] = function ($stream, $string, $encoding) {
+function writeWithCallback(mixed $stream, mixed $chunk, callable $callback): bool
+{
+    if ($stream instanceof MockStream) {
+        if ($stream->streamErr !== null) {
+            $callback($stream->streamErr);
+            return false;
+        }
+        if ($stream->streamClosed) {
+            $callback(new \Exception('write after end'));
+            return false;
+        }
+        $callback(null);
+        return true;
+    }
+    if (\is_object($stream)) {
+        if (\method_exists($stream, 'write')) {
+            $stream->write($chunk);
+        } elseif (isset($stream->write) && \is_callable($stream->write)) {
+            $method = $stream->write;
+            $method($chunk);
+        }
+    }
+    $callback(null);
+    return true;
+}
+
+function writeStringImpl(mixed $stream, string $string, string $encoding): bool
+{
     if ($stream instanceof MockStream) {
         return true;
     }
-    if (method_exists($stream, 'write')) {
-        $stream->write($string);
-        return true;
-    }
-    if (isset($stream->write) && is_callable($stream->write)) {
-        $method = $stream->write;
-        $method($string);
-        return true;
+    if (\is_object($stream)) {
+        if (\method_exists($stream, 'write')) {
+            $stream->write($string);
+            return true;
+        }
+        if (isset($stream->write) && \is_callable($stream->write)) {
+            $method = $stream->write;
+            $method($string);
+            return true;
+        }
     }
     return true;
-};
+}
 
-$exports['endImpl'] = function ($stream) {
+function endImpl(mixed $stream): void
+{
     if ($stream instanceof MockStream) {
         $stream->streamClosed = true;
         $stream->emit('finish');
         return;
     }
-    if (method_exists($stream, 'end')) {
-        $stream->end();
-    } elseif (isset($stream->end)) {
-        $method = $stream->end;
-        $method();
+    if (\is_object($stream)) {
+        if (\method_exists($stream, 'end')) {
+            $stream->end();
+        } elseif (isset($stream->end) && \is_callable($stream->end)) {
+            $method = $stream->end;
+            $method();
+        }
     }
-};
+}
 
-$exports['endCbImpl'] = function ($stream, $callback) {
+function endCbImpl(mixed $stream, callable $callback): void
+{
     if ($stream instanceof MockStream) {
         $stream->streamClosed = true;
         $stream->emit('finish');
         $callback($stream->streamErr);
         return;
     }
-    if (method_exists($stream, 'end')) {
-        $stream->end();
-    } elseif (isset($stream->end)) {
-        $method = $stream->end;
-        $method();
+    if (\is_object($stream)) {
+        if (\method_exists($stream, 'end')) {
+            $stream->end();
+        } elseif (isset($stream->end) && \is_callable($stream->end)) {
+            $method = $stream->end;
+            $method();
+        }
     }
     $callback(null);
-};
+}
 
-$exports['setEncodingImpl'] = function ($stream, $encoding) {};
+function setEncodingImpl(mixed $stream, string $encoding): void {}
 
-$exports['readChunkImpl'] = function ($useBuffer, $useString, $chunk) {
-    if (is_string($chunk)) {
+function readChunkImpl(callable $useBuffer, callable $useString, mixed $chunk): mixed
+{
+    if (\is_string($chunk)) {
         return $useString($chunk);
     }
     return $useBuffer($chunk);
-};
+}
 
-$exports['readableImpl'] = function ($stream) {
+function readableImpl(mixed $stream): bool
+{
     return true;
-};
+}
 
-$exports['readableEndedImpl'] = function ($stream) {
+function readableEndedImpl(mixed $stream): bool
+{
     return false;
-};
+}
 
-$exports['readableFlowingImpl'] = function ($stream) {
+function readableFlowingImpl(mixed $stream): bool
+{
     return false;
-};
+}
 
-$exports['readableHighWaterMarkImpl'] = function ($stream) {
-    return 0;
-};
+function readableHighWaterMarkImpl(mixed $stream): bool
+{
+    return false;
+}
 
-$exports['readableLengthImpl'] = function ($stream) {
-    return 0;
-};
+function readableLengthImpl(mixed $stream): bool
+{
+    return false;
+}
 
-$exports['resumeImpl'] = function ($stream) {
-    if (method_exists($stream, 'resume')) {
+function resumeImpl(mixed $stream): void
+{
+    if (\is_object($stream) && \method_exists($stream, 'resume')) {
         $stream->resume();
     }
-};
+}
 
-$exports['pauseImpl'] = function ($stream) {
-    if (method_exists($stream, 'pause')) {
+function pauseImpl(mixed $stream): void
+{
+    if (\is_object($stream) && \method_exists($stream, 'pause')) {
         $stream->pause();
     }
-};
+}
 
-$exports['isPausedImpl'] = function ($stream) {
-    return method_exists($stream, 'isPaused') ? $stream->isPaused() : false;
-};
+function isPausedImpl(mixed $stream): bool
+{
+    return \is_object($stream) && \method_exists($stream, 'isPaused') ? (bool) $stream->isPaused() : false;
+}
 
-$exports['pipeImpl'] = function ($source, $destination) {
-    if (method_exists($source, 'pipe')) {
-        return $source->pipe($destination);
-    }
-    return $destination;
-};
-
-$exports['pipeCbImpl'] = function ($source, $destination, $options) {
-    if (method_exists($source, 'pipe')) {
+function pipeImpl(mixed $source, mixed $destination): void
+{
+    if (\is_object($source) && \method_exists($source, 'pipe')) {
         $source->pipe($destination);
     }
-};
+}
 
-$exports['unpipeAllImpl'] = function ($stream) {
-    if (method_exists($stream, 'unpipe')) {
+function pipeCbImpl(mixed $source, mixed $destination, object $options): void
+{
+    if (\is_object($source) && \method_exists($source, 'pipe')) {
+        $source->pipe($destination);
+    }
+}
+
+function unpipeAllImpl(mixed $stream): void
+{
+    if (\is_object($stream) && \method_exists($stream, 'unpipe')) {
         $stream->unpipe();
     }
-};
+}
 
-$exports['unpipeImpl'] = function ($source, $destination) {
-    if (method_exists($source, 'unpipe')) {
+function unpipeImpl(mixed $source, mixed $destination): void
+{
+    if (\is_object($source) && \method_exists($source, 'unpipe')) {
         $source->unpipe($destination);
     }
-};
+}
 
-$exports['readImpl'] = function ($stream) {
-    return method_exists($stream, 'read') ? $stream->read() : null;
-};
+function readImpl(mixed $stream): mixed
+{
+    return \is_object($stream) && \method_exists($stream, 'read') ? $stream->read() : null;
+}
 
-$exports['readSizeImpl'] = function ($stream, $size) {
-    return method_exists($stream, 'read') ? $stream->read($size) : null;
-};
+function readSizeImpl(mixed $stream, int $size): mixed
+{
+    return \is_object($stream) && \method_exists($stream, 'read') ? $stream->read($size) : null;
+}
 
-$exports['writeImpl'] = function ($stream, $buffer) {
+function writeImpl(mixed $stream, mixed $buffer): bool
+{
     if ($stream instanceof MockStream) {
         return true;
     }
-    if (method_exists($stream, 'write')) {
-        $stream->write($buffer);
-    } elseif (isset($stream->write)) {
-        $method = $stream->write;
-        $method($buffer);
+    if (\is_object($stream)) {
+        if (\method_exists($stream, 'write')) {
+            $stream->write($buffer);
+        } elseif (isset($stream->write) && \is_callable($stream->write)) {
+            $method = $stream->write;
+            $method($buffer);
+        }
     }
     return true;
-};
+}
 
-$writeWithCallback = function ($stream, $buffer, $callback) {
-    if ($stream instanceof MockStream) {
-        if ($stream->streamErr !== null) {
-            $callback($stream->streamErr);
-            return;
-        }
-        if ($stream->streamClosed) {
-            $callback(new \Exception('write after end'));
-            return;
-        }
-        $callback(null);
-        return;
-    }
-    if (method_exists($stream, 'write')) {
-        $stream->write($buffer);
-    } elseif (isset($stream->write)) {
-        $method = $stream->write;
-        $method($buffer);
-    }
-    $callback(null);
-};
+function writeCbImpl(mixed $stream, mixed $buffer, callable $callback): bool
+{
+    return writeWithCallback($stream, $buffer, $callback);
+}
 
-$exports['writeCbImpl'] = $writeWithCallback;
+function writeStringCbImpl(mixed $stream, string $string, string $encoding, callable $callback): bool
+{
+    return writeWithCallback($stream, $string, $callback);
+}
 
-$exports['writeStringCbImpl'] = function ($stream, $string, $encoding, $callback) use (
-    $writeWithCallback,
-) {
-    $writeWithCallback($stream, $string, $callback);
-};
-
-$exports['corkImpl'] = function ($stream) {
-    if (method_exists($stream, 'cork')) {
+function corkImpl(mixed $stream): void
+{
+    if (\is_object($stream) && \method_exists($stream, 'cork')) {
         $stream->cork();
     }
-};
+}
 
-$exports['uncorkImpl'] = function ($stream) {
-    if (method_exists($stream, 'uncork')) {
+function uncorkImpl(mixed $stream): void
+{
+    if (\is_object($stream) && \method_exists($stream, 'uncork')) {
         $stream->uncork();
     }
-};
+}
 
-$exports['setDefaultEncodingImpl'] = function ($stream, $encoding) {
-    if (method_exists($stream, 'setDefaultEncoding')) {
+function setDefaultEncodingImpl(mixed $stream, string $encoding): void
+{
+    if (\is_object($stream) && \method_exists($stream, 'setDefaultEncoding')) {
         $stream->setDefaultEncoding($encoding);
     }
-};
+}
 
-$exports['writeableImpl'] = function ($stream) {
+function writeableImpl(mixed $stream): bool
+{
     return true;
-};
+}
 
-$exports['writeableEndedImpl'] = function ($stream) {
-    if ($stream instanceof MockStream) {
-        return $stream->streamClosed;
-    }
+function writeableEndedImpl(mixed $stream): bool
+{
+    return $stream instanceof MockStream ? $stream->streamClosed : false;
+}
+
+function writeableCorkedImpl(mixed $stream): bool
+{
     return false;
-};
+}
 
-$exports['writeableCorkedImpl'] = function ($stream) {
+function erroredImpl(mixed $stream): bool
+{
+    return $stream instanceof MockStream && $stream->streamErr !== null;
+}
+
+function writeableFinishedImpl(mixed $stream): bool
+{
+    return $stream instanceof MockStream ? $stream->streamClosed : false;
+}
+
+function writeableHighWaterMarkImpl(mixed $stream): float
+{
+    return 0.0;
+}
+
+function writeableLengthImpl(mixed $stream): float
+{
+    return 0.0;
+}
+
+function writeableNeedDrainImpl(mixed $stream): bool
+{
     return false;
-};
+}
 
-$exports['erroredImpl'] = function ($stream) {
-    if ($stream instanceof MockStream && $stream->streamErr !== null) {
-        return $stream->streamErr;
-    }
-    return null;
-};
-
-$exports['writeableFinishedImpl'] = function ($stream) {
-    if ($stream instanceof MockStream) {
-        return $stream->streamClosed;
-    }
-    return false;
-};
-
-$exports['writeableHighWaterMarkImpl'] = function ($stream) {
-    return 0;
-};
-
-$exports['writeableLengthImpl'] = function ($stream) {
-    return 0;
-};
-
-$exports['writeableNeedDrainImpl'] = function ($stream) {
-    return false;
-};
-
-$exports['destroyImpl'] = function ($stream) {
+function destroyImpl(mixed $stream): void
+{
     if ($stream instanceof MockStream) {
         $stream->streamDestroyed = true;
         return;
     }
-    if (method_exists($stream, 'destroy')) {
-        $stream->destroy();
-    } elseif (isset($stream->destroy)) {
-        $method = $stream->destroy;
-        $method();
+    if (\is_object($stream)) {
+        if (\method_exists($stream, 'destroy')) {
+            $stream->destroy();
+        } elseif (isset($stream->destroy) && \is_callable($stream->destroy)) {
+            $method = $stream->destroy;
+            $method();
+        }
     }
-};
+}
 
-$exports['destroyErrorImpl'] = function ($stream, $error) {
+function destroyErrorImpl(mixed $stream, mixed $error): void
+{
     if ($stream instanceof MockStream) {
         $stream->streamDestroyed = true;
         $stream->streamErr = $error;
         return;
     }
-    if (method_exists($stream, 'destroy')) {
-        $stream->destroy($error);
-    } elseif (isset($stream->destroy)) {
-        $method = $stream->destroy;
-        $method($error);
+    if (\is_object($stream)) {
+        if (\method_exists($stream, 'destroy')) {
+            $stream->destroy($error);
+        } elseif (isset($stream->destroy) && \is_callable($stream->destroy)) {
+            $method = $stream->destroy;
+            $method($error);
+        }
     }
-};
+}
 
-$exports['closedImpl'] = function ($stream) {
-    if ($stream instanceof MockStream) {
-        return $stream->streamClosed;
-    }
+function closedImpl(mixed $stream): bool
+{
+    return $stream instanceof MockStream ? $stream->streamClosed : false;
+}
+
+function destroyedImpl(mixed $stream): bool
+{
+    return $stream instanceof MockStream ? $stream->streamDestroyed : false;
+}
+
+function allowHalfOpenImpl(mixed $stream): bool
+{
     return false;
-};
+}
 
-$exports['destroyedImpl'] = function ($stream) {
-    if ($stream instanceof MockStream) {
-        return $stream->streamDestroyed;
-    }
-    return false;
-};
-
-$exports['allowHalfOpenImpl'] = function ($stream) {
-    return false;
-};
-
-$exports['pipelineImpl'] = function ($source, $transforms, $destination, $callback) {
+function pipelineImpl(mixed $source, array $transforms, mixed $destination, callable $callback): void
+{
     $callback(null);
-};
+}
 
-$exports['readableFromStrImpl'] = function ($string, $encoding) {
+function readableFromStrImpl(string $string, string $encoding): MockStream
+{
     return new MockStream();
-};
+}
 
-$exports['readableFromBufImpl'] = function ($buffer) {
+function readableFromBufImpl(mixed $buffer): MockStream
+{
     return new MockStream();
-};
+}
 
-$exports['newPassThrough'] = function () {
+function newPassThrough(): MockStream
+{
     return new MockStream();
-};
-
-return $exports;
+}
